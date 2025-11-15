@@ -136,7 +136,9 @@ async def orchestrator_endpoint(
 
     async def sse_event_generator():
         try:
-            _qid = getattr(body, "question_id", None) 
+            _qid = getattr(body, "question_id", None)
+            # Add custom prefix to prove local orchestrator is running
+            yield "🚀 [ORCHESTRATOR] "
             async for chunk in orchestrator.stream_response(ask, _qid):
                 yield f"{chunk}"
         except Exception as e:
