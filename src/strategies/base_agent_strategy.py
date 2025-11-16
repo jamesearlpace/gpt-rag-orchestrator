@@ -29,36 +29,42 @@ class BaseAgentStrategy(ABC):
         """
         # App configuration
         self.cfg : AppConfigClient = get_config()
-        self.project_endpoint = self.cfg.get("AI_FOUNDRY_PROJECT_ENDPOINT")
-        self.account_endpoint = self.cfg.get("AI_FOUNDRY_ACCOUNT_ENDPOINT")
-        self.model_name = self.cfg.get("CHAT_DEPLOYMENT_NAME")
+        self.project_endpoint = self.cfg.get("AI_FOUNDRY_PROJECT_ENDPOINT", default=None)
+        self.account_endpoint = self.cfg.get("AI_FOUNDRY_ACCOUNT_ENDPOINT", default=None)
+        self.model_name = self.cfg.get("CHAT_DEPLOYMENT_NAME", default="gpt-4o")
         self.prompt_source = self.cfg.get("PROMPT_SOURCE", "file")
         self.openai_api_version = self.cfg.get("OPENAI_API_VERSION", "2025-04-01-preview")   
 
         logging.debug(f"[base_agent_strategy] Project endpoint: {self.project_endpoint}")
         logging.debug(f"[base_agent_strategy] Model name: {self.model_name}")
 
-        if not self.project_endpoint or not self.model_name:
-            raise EnvironmentError(
-                "Both AI_FOUNDRY_PROJECT_ENDPOINT and CHAT_DEPLOYMENT_NAME must be set"
+        # Skip validation in local development mode
+        allow_unauthenticated_local = os.environ.get("ALLOW_UNAUTHENTICATED_LOCAL", "").lower() == "true"
+        if not allow_unauthenticated_local:
+            if not self.project_endpoint or not self.model_name:
+                raise EnvironmentError(
+                    "Both AI_FOUNDRY_PROJECT_ENDPOINT and CHAT_DEPLOYMENT_NAME must be set"
+                )
+        else:
+            logging.warning("[base_agent_strategy] Skipping endpoint validation (ALLOW_UNAUTHENTICATED_LOCAL=true)")
+
+        # Skip creating real Azure clients in local development mode
+        if allow_unauthenticated_local:
+            logging.warning("[base_agent_strategy] Skipping Azure client initialization (ALLOW_UNAUTHENTICATED_LOCAL=true)")
+            self.credential = None
+            self.project_client = None
+            self.cosmos = None
+        else:
+            # Use the same credential from AppConfigClient (includes service principal support)
+            self.credential = self.cfg.credential
+
+            # Initialize the async AIProjectClient
+            self.project_client = AIProjectClient(
+                endpoint=self.project_endpoint,
+                credential=self.credential
             )
 
-        # Azure AD/Entra ID client ID (optional, for managed identity)
-        client_id = os.environ.get("AZURE_CLIENT_ID")
-
-        # Build chained token credential: CLI first, then managed identity
-        self.credential = ChainedTokenCredential(
-            AzureCliCredential(),
-            ManagedIdentityCredential(client_id=client_id)
-        )
-
-        # Initialize the async AIProjectClient
-        self.project_client = AIProjectClient(
-            endpoint=self.project_endpoint,
-            credential=self.credential
-        )
-
-        self.cosmos = CosmosDBClient()
+            self.cosmos = CosmosDBClient()
 
         self.user_context = {}
 

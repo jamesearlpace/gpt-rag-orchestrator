@@ -57,11 +57,15 @@ cfg: AppConfigClient = get_config()
 Telemetry.configure_basic(cfg)
 Telemetry.log_log_level_diagnostics(cfg)
 
-# 4) If authentication failed, exit immediately
+# 4) If authentication failed, exit immediately (unless ALLOW_UNAUTHENTICATED_LOCAL is set for local dev)
 if getattr(cfg, "auth_failed", False):
-    logging.warning("The orchestrator is not authenticated (run 'az login' or configure Managed Identity). Exiting...")
-    logging.shutdown()
-    os._exit(1)
+    allow_local = os.getenv("ALLOW_UNAUTHENTICATED_LOCAL", "false").lower() in ("true", "1", "yes")
+    if allow_local:
+        logging.warning("The orchestrator is not authenticated, but ALLOW_UNAUTHENTICATED_LOCAL=true. Continuing for local development...")
+    else:
+        logging.warning("The orchestrator is not authenticated (run 'az login' or configure Managed Identity). Exiting...")
+        logging.shutdown()
+        os._exit(1)
 
 # ----------------------------------------
 # Create FastAPI app with lifespan

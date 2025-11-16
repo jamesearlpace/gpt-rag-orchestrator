@@ -13,8 +13,8 @@ class CosmosDBClient:
         """
         # ==== Load all config parameters in one place ====
         self.cfg = get_config()
-        self.database_account_name = self.cfg.get("DATABASE_ACCOUNT_NAME")
-        self.database_name = self.cfg.get("DATABASE_NAME")
+        self.database_account_name = self.cfg.get("DATABASE_ACCOUNT_NAME", default="local-dev")
+        self.database_name = self.cfg.get("DATABASE_NAME", default="gptrag")
         self.db_uri = f"https://{self.database_account_name}.documents.azure.com:443/"
         # ==== End config block ====
 

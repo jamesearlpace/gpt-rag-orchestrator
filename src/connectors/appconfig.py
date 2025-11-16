@@ -2,11 +2,12 @@ import os
 import logging
 
 from typing import Any
-from azure.identity import ChainedTokenCredential, ManagedIdentityCredential, AzureCliCredential
+from azure.identity import ChainedTokenCredential, ManagedIdentityCredential, AzureCliCredential, ClientSecretCredential
 from azure.identity.aio import (
     ChainedTokenCredential as AsyncChainedTokenCredential,
     ManagedIdentityCredential as AsyncManagedIdentityCredential,
     AzureCliCredential as AsyncAzureCliCredential,
+    ClientSecretCredential as AsyncClientSecretCredential
 )
 from azure.core.exceptions import ClientAuthenticationError
 from azure.appconfiguration.provider import (
@@ -50,14 +51,34 @@ class AppConfigClient:
             return
 
         # Prepare credentials for endpoint-based access
-        self.credential = ChainedTokenCredential(
-            ManagedIdentityCredential(client_id=self.client_id),
-            AzureCliCredential()
-        )
-        self.aiocredential = AsyncChainedTokenCredential(
-            AsyncManagedIdentityCredential(client_id=self.client_id),
-            AsyncAzureCliCredential()
-        )
+        # Check for service principal credentials
+        client_secret = os.environ.get('AZURE_CLIENT_SECRET')
+        credentials_list = []
+        async_credentials_list = []
+        
+        # Prioritize Azure CLI for local development (uses mounted .azure folder)
+        credentials_list.append(AzureCliCredential())
+        async_credentials_list.append(AsyncAzureCliCredential())
+        
+        if self.tenant_id and self.tenant_id != "*" and self.client_id and self.client_id != "*" and client_secret:
+            # Service principal credentials available
+            credentials_list.append(ClientSecretCredential(
+                tenant_id=self.tenant_id,
+                client_id=self.client_id,
+                client_secret=client_secret
+            ))
+            async_credentials_list.append(AsyncClientSecretCredential(
+                tenant_id=self.tenant_id,
+                client_id=self.client_id,
+                client_secret=client_secret
+            ))
+        
+        # Add managed identity as final fallback
+        credentials_list.append(ManagedIdentityCredential(client_id=self.client_id))
+        async_credentials_list.append(AsyncManagedIdentityCredential(client_id=self.client_id))
+        
+        self.credential = ChainedTokenCredential(*credentials_list)
+        self.aiocredential = AsyncChainedTokenCredential(*async_credentials_list)
 
         orchestrator_label_selector = SettingSelector(label_filter='gpt-rag-orchestrator', key_filter='*')
         base_label_selector = SettingSelector(label_filter='gpt-rag', key_filter='*')
@@ -90,9 +111,16 @@ class AppConfigClient:
             self.disabled = True
             self.client = {}
 
+    _SENTINEL = object()
 
-    def get(self, key: str, default: Any = None, type: type = str) -> Any:
-        return self.get_value(key, default=default, allow_none=False, type=type)
+    def get(self, key: str, default: Any = _SENTINEL, type: type = str) -> Any:
+        # If default parameter was explicitly provided (even if None), allow None values
+        if default is self._SENTINEL:
+            # No default provided, use old behavior
+            return self.get_value(key, default=None, allow_none=False, type=type)
+        else:
+            # Default was explicitly provided (even if None), allow None
+            return self.get_value(key, default=default, allow_none=True, type=type)
     
     def get_value(self, key: str, default: str = None, allow_none: bool = False, type: type = str) -> str:
 

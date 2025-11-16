@@ -1,5 +1,6 @@
 import uuid
 import logging
+import os
 
 from typing import Dict, Optional
 from connectors.cosmosdb import CosmosDBClient
@@ -23,8 +24,13 @@ class Orchestrator:
         # app configuration
         cfg = get_config()
         
-        # database
-        self.database_client = CosmosDBClient()
+        # database - skip in local development mode
+        allow_unauthenticated_local = os.environ.get("ALLOW_UNAUTHENTICATED_LOCAL", "").lower() == "true"
+        if allow_unauthenticated_local:
+            logging.warning("[Orchestrator] Skipping Cosmos DB client initialization (ALLOW_UNAUTHENTICATED_LOCAL=true)")
+            self.database_client = None
+        else:
+            self.database_client = CosmosDBClient()
         self.database_container = cfg.get("CONVERSATIONS_DATABASE_CONTAINER", "conversations")
         
     @classmethod
@@ -52,23 +58,29 @@ class Orchestrator:
             span.set_attribute('conversation_id', self.conversation_id)
 
             # 1) Load or create our conversation document in Cosmos
-            if not self.conversation_id:
-                self.conversation_id = str(uuid.uuid4())
-                conversation = {"id": self.conversation_id}
-                await self.database_client.create_document(self.database_container, self.conversation_id, conversation)
-            else:
-                conversation = await self.database_client.get_document(self.database_container, self.conversation_id)
-                if conversation is None:
-                    raise ValueError(f"Conversation {self.conversation_id} not found")
+            if self.database_client:
+                if not self.conversation_id:
+                    self.conversation_id = str(uuid.uuid4())
+                    conversation = {"id": self.conversation_id}
+                    await self.database_client.create_document(self.database_container, self.conversation_id, conversation)
+                else:
+                    conversation = await self.database_client.get_document(self.database_container, self.conversation_id)
+                    if conversation is None:
+                        raise ValueError(f"Conversation {self.conversation_id} not found")
 
-            # Optionally record the incoming question (id + text) for traceability
-            if question_id:
-                questions = conversation.get("questions") or []
-                questions.append({
-                    "question_id": question_id,
-                    "text": ask
-                })
-                conversation["questions"] = questions
+                # Optionally record the incoming question (id + text) for traceability
+                if question_id:
+                    questions = conversation.get("questions") or []
+                    questions.append({
+                        "question_id": question_id,
+                        "text": ask
+                    })
+                    conversation["questions"] = questions
+            else:
+                # Local development mode - create minimal conversation
+                if not self.conversation_id:
+                    self.conversation_id = str(uuid.uuid4())
+                conversation = {"id": self.conversation_id}
 
             # 2) Hand off the conversation dict to the strategy
             self.agentic_strategy.conversation = conversation
@@ -80,7 +92,8 @@ class Orchestrator:
                     yield chunk
             finally:
                 # 4) Persist whatever the strategy has updated (e.g. thread_id)
-                await self.database_client.update_document(self.database_container, self.agentic_strategy.conversation)
+                if self.database_client:
+                    await self.database_client.update_document(self.database_container, self.agentic_strategy.conversation)
 
             logging.debug(f"Finished conversation {self.conversation_id}")
 

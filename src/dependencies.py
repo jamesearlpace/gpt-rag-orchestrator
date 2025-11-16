@@ -43,6 +43,12 @@ async def validate_auth(
     except Exception:
         expected_api_key = os.getenv("ORCHESTRATOR_APP_APIKEY")
 
+    # For local development without config, allow unauthenticated access
+    allow_local = os.getenv("ALLOW_UNAUTHENTICATED_LOCAL", "false").lower() in ("true", "1", "yes")
+    if allow_local:
+        logging.info("API key authentication disabled for local development (ALLOW_UNAUTHENTICATED_LOCAL=true)")
+        return True
+
     if not x_api_key:
         # Missing credentials -> 401
         raise HTTPException(status_code=401, detail="Missing credentials. Provide dapr-api-token or X-API-KEY")
